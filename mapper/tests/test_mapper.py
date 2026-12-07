@@ -190,3 +190,30 @@ def test_labels_saved_live_and_exported(tmp_path):
     assert fr["pose_status"].count("tracking") >= 15
     mp = pq.read_table(res.map_path).to_pydict()
     assert len(mp["x"]) == len(np.load(rec.with_suffix(".live.npz"))["map_points"])
+
+
+def _turn_in_place(deg_per_frame, turn_to_deg, hold_after=25, pitch=15, fps=10.0):
+    """Phone stands still at the origin, looks at the +x wall for 1 s, then turns left and stops."""
+    from lidar_mapper.geometry import DOWN
+    from lidar_mapper.protocol import DepthFrame
+    rng, boxes = np.random.default_rng(0), default_room()
+    yaws = [0.0] * 10 + list(np.arange(deg_per_frame, turn_to_deg + 1e-9, deg_per_frame)) + [turn_to_deg] * hold_after
+    for i, yaw in enumerate(yaws):
+        R_wd = device_rotation(yaw, pitch)
+        depth = render_depth(R_wd @ CAM_TO_DEVICE, np.zeros(3), boxes, rng=rng)
+        yield DepthFrame(seq=i, t=i / fps, source="sim", depth=depth, K=K_DEFAULT.copy(),
+                         attitude=R_to_quat(R_wd), gravity=R_wd.T @ DOWN,
+                         confidence=np.where(np.isfinite(depth), 2, 0).astype(np.uint8))
+
+
+def test_turning_into_unscanned_space_keeps_mapping():
+    """Regression (2026-11-15 phone scans): turning toward unscanned space, only ~10-20% of a frame
+    overlaps the map. Those frames fit well (< 2 cm) but were rejected for low overlap, so the new
+    space never got mapped, every later frame was lost too, and after ~2 s the map was set aside
+    and restarted (a new "init")."""
+    m = Mapper()
+    results = [m.process(f) for f in _turn_in_place(deg_per_frame=15, turn_to_deg=150)]  # 150 deg/s
+    statuses = [r.status for r in results]
+    assert statuses.count("lost") <= 2, statuses
+    assert statuses.count("init") == 1 and not m.segments and m.resets == 0  # the map was never restarted
+    assert np.linalg.norm(results[-1].t) < 0.15, results[-1].t  # stood still the whole time

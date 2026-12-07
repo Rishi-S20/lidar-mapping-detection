@@ -203,7 +203,8 @@ class Mapper:
                  pose_source: str = "imu_icp", stride: int = 1, max_target: int = 15000, map_stride: int = 1,
                  target_every: int = 3, max_source: int = 3000,
                  rot_prior_weight: float = 0.02, max_imu_disagreement_deg: float = 10.0,
-                 max_rmse: float = 0.04, min_inlier_frac: float = 0.2, min_init_points: int = 3000,
+                 max_rmse: float = 0.04, min_inlier_frac: float = 0.2, tight_rmse: float = 0.025,
+                 min_init_points: int = 3000,
                  min_matches: int = 300, map_max_range: float = 3.5, edge_filter: float | None = 0.05,
                  tilt_prior_weight: float = 5.0, integrate_max_rmse: float | None = None,
                  integrate_max_tilt_deg: float | None = None, grazing_min_cos: float | None = 0.25,
@@ -216,6 +217,7 @@ class Mapper:
         self.rot_prior_weight = rot_prior_weight
         self.max_imu_disagreement_deg, self.max_rmse, self.min_inlier_frac = (
             max_imu_disagreement_deg, max_rmse, min_inlier_frac)
+        self.tight_rmse = tight_rmse  # a fit this good is accepted even when < min_inlier_frac overlaps the map
         self.R: np.ndarray | None = None
         self.t = np.zeros(3)
         self.v = np.zeros(3)
@@ -367,7 +369,10 @@ class Mapper:
                                  rot_prior=R_prior, rot_prior_weight=self.rot_prior_weight,
                                  tilt_prior_weight=self.tilt_prior_weight)
         disagree = rotation_angle_deg(res.R @ R_guess.T)
-        ok = (res.inlier_frac >= self.min_inlier_frac and res.inlier_frac * len(src) >= self.min_matches
+        # Turning toward unscanned space: few points overlap the map, but the ones that do fit tightly.
+        # Accept those frames too, so the new space gets mapped instead of every frame being rejected.
+        enough_overlap = res.inlier_frac >= self.min_inlier_frac or res.rmse <= self.tight_rmse
+        ok = (enough_overlap and res.inlier_frac * len(src) >= self.min_matches
               and res.rmse <= self.max_rmse and disagree <= self.max_imu_disagreement_deg)
         if not ok:
             r = self._lost(f, R_guess, len(pts), gerr)

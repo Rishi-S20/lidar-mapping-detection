@@ -119,7 +119,8 @@ Why: [ADR-0016](docs/decisions/0016-lidar-lakehouse.md).
   z from gravity, yaw from gyro + compass). No camera.
 - **Position:** each depth frame is aligned to the map built so far with
   point-to-plane ICP, starting from the IMU rotation change and the last
-  velocity. Accepted only if the fit is good (RMSE ≤ 4 cm, ≥ 35% inliers) and
+  velocity. Accepted only if the fit is good (RMSE ≤ 4 cm, ≥ 300 matched points, and
+  ≥ 20% of the frame overlapping the map unless the fit is tight, RMSE ≤ 2.5 cm) and
   agrees with the IMU within 10°; otherwise the frame is marked `lost`, the
   position is held, and the frame is not added to the map.
 - **Map:** 3 cm voxels with hit counts; the viewer shows voxels seen ≥ 2 times.
